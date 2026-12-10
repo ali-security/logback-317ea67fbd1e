@@ -232,11 +232,12 @@ public class SiftingAppenderTest {
     }
 
     /**
-     * An MDC value with an inner path separator keeps mapping to a nested
-     * directory below the directory configured in the sift element.
+     * An MDC value with an inner path separator is rejected, so that a nested
+     * FileAppender does not write to a nested directory below the directory
+     * configured in the sift element but to the file of the default value.
      */
     @Test
-    public void inBoundsNestedDirectoryMdcValueIsKept() throws JoranException, IOException {
+    public void nestedDirectoryMdcValueYieldsDefaultValue() throws JoranException, IOException {
         loggerContext.putProperty("DIR_PREFIX", randomOutputDir);
         configure(SIFT_FOLDER_PREFIX + "fileAppender.xml");
         SiftingAppender sa = (SiftingAppender) root.getAppender("SIFT");
@@ -245,11 +246,37 @@ public class SiftingAppenderTest {
         logNewEventViaSiftingAppender(sa, System.currentTimeMillis());
 
         FileAppender<ILoggingEvent> fileAppender = singleFileAppender(sa);
-        assertNotNull(sa.getAppenderTracker().find("tenantA/user1"));
+        assertNull(sa.getAppenderTracker().find("tenantA/user1"));
         File logFile = new File(fileAppender.getFile()).getCanonicalFile();
-        assertEquals(new File(randomOutputDir, "log-tenantA").getCanonicalFile(), logFile.getParentFile());
-        assertEquals("user1.txt", logFile.getName());
-        assertTrue(logFile.exists());
+        assertEquals(new File(randomOutputDir).getCanonicalFile(), logFile.getParentFile());
+        assertEquals("log-collisionDefault.txt", logFile.getName());
+        assertFalse(new File(randomOutputDir, "log-tenantA").exists());
+    }
+
+    /**
+     * A variable reference such as <code>${file.separator}</code> in an MDC value
+     * must not be substituted into the configuration of a nested FileAppender,
+     * which would let it write outside the directory configured in the sift
+     * element.
+     */
+    @Test
+    public void pathTraversalViaVariableSubstitutionInMdcValueIsPrevented() throws JoranException, IOException {
+        loggerContext.putProperty("DIR_PREFIX", randomOutputDir);
+        // a directory a legitimate discriminating value "x" would have used
+        assertTrue(new File(randomOutputDir + "log-x").mkdirs());
+        configure(SIFT_FOLDER_PREFIX + "fileAppender.xml");
+        SiftingAppender sa = (SiftingAppender) root.getAppender("SIFT");
+
+        String escapedName = "escaped-" + diff + ".txt";
+        logbackMDCAdapter.put("collision",
+                "x${file.separator}..${file.separator}..${file.separator}escaped-" + diff);
+        logNewEventViaSiftingAppender(sa, System.currentTimeMillis());
+
+        FileAppender<ILoggingEvent> fileAppender = singleFileAppender(sa);
+        File logFile = new File(fileAppender.getFile()).getCanonicalFile();
+        assertEquals(new File(randomOutputDir).getCanonicalFile(), logFile.getParentFile());
+        assertEquals("log-collisionDefault.txt", logFile.getName());
+        assertFalse(new File(CoreTestConstants.OUTPUT_DIR_PREFIX + escapedName).exists());
     }
 
     /**
